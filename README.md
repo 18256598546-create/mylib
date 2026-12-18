@@ -1,4 +1,13 @@
-# mylib · Small tools for simulation data
+# mylib · Small tools for AI coding and simulation
+
+## AI coding
+
+- [DiffBrief](ai-workflow/DIFFBRIEF.md): check which files changed in Git without copying patches into a chat.
+- [AgentMap](ai-workflow/AGENTMAP.md): preview repository instruction files along a target path.
+
+See the [AI coding quick start](ai-workflow/).
+
+## Simulation and measurement
 
 Three dependency-free Python CLIs for checking sweeps and measuring transient waveforms. They run locally and read ordinary CSV files; no simulator license or Python packages required for the demos.
 
