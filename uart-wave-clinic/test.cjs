@@ -1,0 +1,15 @@
+const {test}=require('node:test'), a=require('node:assert/strict');
+const {parse,decode,demo}=require('./uart.js');
+const B=9600;
+test('parses decimal time and exact levels',()=>a.deepEqual(parse('\ufefftime_s,level\r\n0,1\r\n1e-5,0\r\n'),[[0,1],[1e-5,0]]));
+test('rejects backwards time',()=>a.throws(()=>parse('time_s,level\n.1,1\n0,0')));
+test('rejects undefined level or timestamp',()=>a.throws(()=>parse('time_s,level\n,1\n1,2')));
+test('rejects noncanonical header',()=>a.throws(()=>parse('ms,V\n0,1\n1,0')));
+test('synthetic data decodes adjacent 8-N-1 bytes',()=>a.deepEqual(decode(demo(B),B).map(f=>[f.byte,f.status]),[[0x55,'ok'],[0x41,'ok'],[0,'framing']]));
+test('truncated frame is identified',()=>{let s=demo(B);a.equal(decode(s.slice(0,5),B)[0].status,'truncated')});
+test('idle-high trace has no frames',()=>a.deepEqual(decode([[0,1],[1,1]],B),[]));
+test('no start bit when capture starts mid-low',()=>a.deepEqual(decode([[0,0],[1,1]],B),[]));
+test('short low glitch is ignored',()=>a.deepEqual(decode([[0,1],[1/B,0],[1.1/B,1],[20/B,1]],B),[]));
+test('rejects invalid baud',()=>a.throws(()=>decode(demo(B),0)));
+test('bit centers preserve LSB-first order',()=>a.deepEqual(decode(demo(B),B)[1].bits,[1,0,0,0,0,0,1,0]));
+test('supports multiple baud rates',()=>a.equal(decode(demo(115200),115200)[1].byte,0x41));

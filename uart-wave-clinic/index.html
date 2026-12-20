@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>波形诊所 · UART Lab</title>
+<style>
+:root{color-scheme:dark;--bg:#102022;--paper:#172b2d;--border:#416060;--ink:#f7f4dd;--soft:#b0c6bb;--lime:#c4f279;--orange:#ffad83}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:36px 22px 60px}header{border-top:3px solid var(--lime);padding-top:19px;margin-bottom:20px}
+.kicker{color:var(--lime);letter-spacing:.13em;font:600 13px/1.5 monospace}h1{font-size:clamp(36px,7vw,64px);line-height:1.1;margin:10px 0}h2{margin:0 0 8px;font-size:23px}p{margin:6px 0 16px} .note{color:var(--soft)}.toolbar,.panel{border:1px solid var(--border);background:var(--paper);border-radius:13px;padding:17px;margin:13px 0}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px}label{display:inline-flex;gap:7px;align-items:center}
+button,input,textarea{border:1px solid #668783;background:#183234;color:var(--ink);border-radius:6px;padding:8px;font:inherit}
+button{cursor:pointer;font-weight:650}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+.primary{background:var(--lime);color:#112321;border-color:var(--lime)}input[type=number]{width:112px}input[type=file]{max-width:100%}
+#out{font-weight:650}#err{color:var(--orange)}svg{display:block;width:100%;height:auto;background:#0f2325;border-radius:8px}
+.tags{display:flex;gap:15px;flex-wrap:wrap;color:var(--soft);font-size:13px}.tags strong{color:var(--lime)}
+table{width:100%;border-collapse:collapse;margin-top:7px}th,td{text-align:left;border-bottom:1px solid var(--border);padding:7px 8px}
+th{color:var(--soft);font-size:14px}td:nth-child(2){font-family:monospace}td button{padding:2px 7px} .bad{color:var(--orange)}.good{color:var(--lime)}
+#scroll{overflow:auto;max-height:420px}textarea{display:block;width:100%;height:115px;font:13px/1.45 monospace;margin:8px 0}footer{color:var(--soft);font-size:13px}summary{cursor:pointer}
+</style></head><body><main>
+<header><div class="kicker">DIGITAL LAB 01 / OFFLINE UART INSPECTOR</div><h1>波形诊所</h1><p>把 UART 波形变回字节，也看清它在哪里出错。</p><div class="tags"><span><strong>8-N-1</strong> · 低位先发</span><span>不上传数据</span><span>内置故障样例</span></div></header>
+<section class="toolbar" aria-label="解码设置"><label>波特率<input type="number" id="baud" min="1" step="1" value="9600"></label><button type="button" class="primary" id="run">开始解码</button><button type="button" id="sample">恢复演示</button><label>导入 CSV<input type="file" id="file" accept=".csv,text/csv"></label></section>
+<section class="panel"><h2>01｜看采样点</h2><p class="note" id="focus"></p><svg id="wave" viewBox="0 0 970 188" role="img" aria-label="当前帧的 UART 高低电平和采样位置"></svg><p class="tags">亮绿：电平波形 · 橙色点：位中心采样 · 点表格行号可切换帧</p></section>
+<section class="panel"><h2>02｜看结果</h2><div id="out" role="status"></div><div id="err" role="alert"></div><div id="scroll"><table><thead><tr><th>帧</th><th>字节</th><th>可打印字符</th><th>诊断</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<section class="panel"><details><summary>查看或粘贴 CSV 数据</summary><p class="note">用 <code>time_s,level</code> 作表头；时间以秒为单位、严格递增；电平为 0 或 1。若导出的是模拟电压，先做门限转换。</p><textarea id="csv" aria-label="UART CSV 数据" spellcheck="false"></textarea></details></section>
+<footer>仅支持非反相 UART 8-N-1。读取时以相邻采样点之间电平保持不变为假设；缺采样、波特率错误、线路极性反相均可能导致误判。帧错误表示期望的停止位采样读到低电平，不代表一定已定位故障原因。</footer>
+</main><script>
+'use strict';
+function parse(csv) {
+  const lines=csv.replace(/^\uFEFF/,'').trimEnd().split(/\r?\n/);
+  if(lines.shift()?.replace(/\s/g,'').toLowerCase()!=='time_s,level') throw Error('表头应为 time_s,level（秒与数字电平）');
+  const points=[];let previous=-Infinity;
+  for(const [i,line] of lines.entries()){
+    const [t,v,...more]=line.split(',').map(s=>s.trim());
+    const n=Number(t);
+    if(!t||!Number.isFinite(n)||n<0||n<=previous||more.length||(v!=='0'&&v!=='1')) throw Error('第 '+(i+2)+' 行无效：时间须递增、电平只接受 0 或 1');
+    points.push([n,Number(v)]);previous=n;
+  }
+  if(points.length<2) throw Error('至少需要两个有效采样点');
+  return points;
+}
+function decode(p,baud){
+  if(!Number.isFinite(baud)||baud<=0||!Number.isFinite(1/baud))throw Error('请输入有效波特率');
+  const T=1/baud,last=p.at(-1)[0],frames=[];let ready=-Infinity, idx=0;
+  const at=t=>{while(idx+1<p.length&&p[idx+1][0]<=t)idx++;return p[idx][1];};
+  for(let i=1;i<p.length;i++){
+    const [t,v]=p[i];
+    if(v!==0||p[i-1][1]!==1||t<ready)continue;
+    if(t+.5*T>last){frames.push({t,status:'truncated'});break}
+    if(at(t+.5*T)!==0)continue;
+    if(t+9.5*T>last){frames.push({t,status:'truncated'});break}
+    const bits=Array.from({length:8},(_,j)=>at(t+(1.5+j)*T));
+    const stop=at(t+9.5*T);
+    frames.push({t,bits,byte:bits.reduce((n,b,j)=>n|(b<<j),0),stop,status:stop?'ok':'framing'});
+    ready=t+9.5*T;
+  }
+  return frames;
+}
+function demo(baud=9600){
+  const steps=[1,1];
+  for(const [byte,stop] of [[0x55,1],[0x41,1],[0,0]]) steps.push(0,...Array.from({length:8},(_,i)=>(byte>>i)&1),stop);
+  steps.push(1,1);
+  const p=steps.flatMap((v,i)=>[[i/baud,v]]);
+  return p;
+}
+if(typeof module!=='undefined') module.exports={parse,decode,demo};
+
+const $=id=>document.getElementById(id);
+let data=[],frames=[],rate=9600;
+const names={ok:'正常',framing:'停止位为低：检查波特率或发送端配置',truncated:'波形提前结束：未采到完整帧'};
+const ns='http://www.w3.org/2000/svg';
+function elem(svg,tag,attrs,text){
+  const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);if(text)e.textContent=text;svg.append(e);
+}
+function plot(index){
+  const svg=$('wave');svg.replaceChildren();
+  if(!data.length){$('focus').textContent='等待有效波形';return;}
+  const f=frames[index], T=1/rate;const start=f?.t??data[0][0];
+  const left=f?start-.5*T:data[0][0], right=f?start+10.25*T:Math.min(data.at(-1)[0],left+16*T);
+  const X=t=>58+(t-left)/(right-left)*884,Y=v=>v?69:125;
+  for(const v of [1,0]){
+    elem(svg,'line',{x1:57,x2:944,y1:Y(v),y2:Y(v),stroke:'#395b5a'});
+    elem(svg,'text',{x:28,y:Y(v)+5,fill:'#bed1c2','font-size':14},String(v));
+  }
+  const startIndex=Math.max(0,data.findIndex(p=>p[0]>left)-1);
+  const p=data.slice(startIndex);
+  let last=p[0][1], d='M'+X(Math.max(left,p[0][0]))+' '+Y(last);
+  for(const [t,v] of p){if(t<=left)continue;if(t>right)break;d+=' H'+X(t)+' V'+Y(v);last=v}
+  d+=' H'+X(Math.min(right,data.at(-1)[0]));
+  elem(svg,'path',{d,stroke:'#c4f279','stroke-width':3,fill:'none'});
+  if(f)for(let i=0;i<10;i++){
+    const t=start+(i+.5)*T,x=X(t),val=i===0?0:i===9?f.stop:f.bits?.[i-1];
+    elem(svg,'line',{x1:x,x2:x,y1:49,y2:144,stroke:'#6e644e','stroke-dasharray':'3 4'});
+    elem(svg,'text',{x,y:163,fill:'#d8cbb2','text-anchor':'middle','font-size':12},i===0?'START':i===9?'STOP':'D'+(i-1));
+    if(t<=data.at(-1)[0]&&val!==undefined)elem(svg,'circle',{cx:x,cy:Y(val),r:4.7,fill:'#ffad83'});
+  }
+  $('focus').textContent=f?'第 '+(index+1)+' 帧 · 起点 '+(1000*f.t).toFixed(3)+' ms · 每位 '+(1e6*T).toFixed(2)+' μs':'没有发现可解码的起始沿';
+}
+function run(){
+  $('err').textContent='';$('rows').replaceChildren();
+  try{
+    rate=Number($('baud').value);data=parse($('csv').value);frames=decode(data,rate);
+    $('out').textContent=frames.length+' 帧 · '+frames.filter(f=>f.status==='ok').length+' 正常 · '+frames.filter(f=>f.status!=='ok').length+' 异常';
+    for(const [i,f] of frames.entries()){
+      const row=document.createElement('tr');const n=row.insertCell(), btn=document.createElement('button');btn.textContent=i+1;btn.setAttribute('aria-label','显示第 '+(i+1)+' 帧');btn.onclick=()=>plot(i);n.append(btn);
+      const byte=row.insertCell(); byte.textContent=f.byte===undefined?'—':'0x'+f.byte.toString(16).padStart(2,'0').toUpperCase();
+      row.insertCell().textContent=f.status==='ok'&&f.byte>=32&&f.byte<127?String.fromCharCode(f.byte):'—';
+      const state=row.insertCell();state.textContent=names[f.status];state.className=f.status==='ok'?'good':'bad';$('rows').append(row);
+    }
+    plot(0);
+  }catch(e){
+    $('out').textContent='';$('err').textContent=e.message;$('wave').replaceChildren();$('focus').textContent='等待有效波形';
+  }
+}
+$('run').onclick=run;
+$('sample').onclick=()=>{$('baud').value=9600;$('csv').value='time_s,level\n'+demo().map(row=>row.join(',')).join('\n');run()};
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(f.size>4*1024*1024){$('err').textContent='原型限制：文件须小于等于 4 MiB';return}try{$('csv').value=await f.text();run()}catch{$('err').textContent='文件读取失败'}};
+$('sample').click();
+</script></body></html>

@@ -17,9 +17,10 @@ Dependency-free command-line tools for checking simulation sweeps, measuring tra
 | [WaveEdges](wave-edges/) | Find rising threshold crossings, periods, and frequency. | 3 rising edges, 2 cycles, 500 Hz. |
 | [SettleMeter](settle-meter/) | Measure the last entry into a tolerance band and check the recorded hold time. | Finds an interpolated entry at 2.5, with a hold of 1.5. |
 | [CSV Row Dedupe](csv-row-dedupe/) | Remove exact duplicate data rows while preserving order (Node.js). | Cleans a sweep export with a repeated row. |
+| [UART Wave Clinic](uart-wave-clinic/) | Inspect UART samples and flags in an offline browser. | Decode two valid bytes and one deliberate framing error from a ModelSim capture. |
 
-Each tool folder includes a one-command example, tests, and an MIT license. The CSV examples are synthetic.
+Each tool folder includes a one-command example, tests, and an MIT license. Example CSVs are generated for demos or exported from a controlled simulation.
 
-中文：四个无需额外依赖的小工具：对比仿真扫参结果、从波形算频率、测量波形进入误差带的时间、对 CSV 整行去重。每个目录都有示例和运行方法。
+中文：无需额外依赖：对比扫参结果、从波形算频率、测量稳定时间、CSV 整行去重，以及 UART 离线解码。每个目录都有示例和运行方法。
 
 Also here: [小问题博物馆 / Little Question Museum](little-question-museum/).
